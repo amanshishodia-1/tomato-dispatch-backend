@@ -4,7 +4,14 @@ import { createApp } from './app';
 import { config } from './config';
 import { runMigrations } from './db/migrate';
 import { closePool, pool } from './db/pool';
-import { closeRedisClients, connectRedisClients, redisMain } from './redis';
+import { createDispatchQueue, enqueueDispatchJob } from './dispatch/queue';
+import {
+  bullmqConnection,
+  closeRedisClients,
+  connectRedisClients,
+  redisMain,
+  redisPub,
+} from './redis';
 
 async function startWorker(): Promise<() => Promise<void>> {
   console.log('[worker] dispatch worker placeholder ready');
@@ -28,13 +35,16 @@ function closeHttpServer(server: Server): Promise<void> {
 async function main(): Promise<void> {
   await runMigrations(pool);
   await connectRedisClients();
+  const dispatchQueue = createDispatchQueue(bullmqConnection);
   const stopWorker = await startWorker();
 
   const app = createApp({
     enableEval: config.ENABLE_EVAL,
     pool,
     redis: redisMain,
+    redisPub,
     jwtSecret: config.JWT_SECRET,
+    enqueueDispatch: (orderId) => enqueueDispatchJob(dispatchQueue, orderId),
   });
   const server = app.listen(config.PORT, '0.0.0.0', () => {
     console.log(`[server] listening on port ${config.PORT} (${config.NODE_ENV})`);
@@ -51,6 +61,7 @@ async function main(): Promise<void> {
     try {
       await closeHttpServer(server);
       await stopWorker();
+      await dispatchQueue.close();
       await closeRedisClients();
       await closePool();
       process.exit(0);

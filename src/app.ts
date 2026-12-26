@@ -4,12 +4,15 @@ import type { Pool } from 'pg';
 import { createAuthRouter } from './auth/router';
 import { errorHandler, notFoundHandler } from './errors';
 import { createEvalRouter } from './eval/router';
+import { createOrdersRouter } from './orders/router';
 
 export interface CreateAppOptions {
   enableEval?: boolean;
   pool?: Pool;
   redis?: Redis;
+  redisPub?: Redis;
   jwtSecret?: string;
+  enqueueDispatch?: (orderId: string) => Promise<void>;
 }
 
 export function createApp(options: CreateAppOptions = {}): Express {
@@ -22,6 +25,19 @@ export function createApp(options: CreateAppOptions = {}): Express {
   });
 
   app.use('/api/auth', createAuthRouter(options.jwtSecret));
+
+  if (options.pool) {
+    app.use(
+      '/api/orders',
+      createOrdersRouter({
+        pool: options.pool,
+        redisPub: options.redisPub,
+        jwtSecret: options.jwtSecret,
+        enqueueDispatch:
+          options.enqueueDispatch ?? (async () => undefined),
+      }),
+    );
+  }
 
   if (options.enableEval && options.pool && options.redis) {
     app.use(
