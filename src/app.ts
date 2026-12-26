@@ -5,6 +5,7 @@ import { createAuthRouter } from './auth/router';
 import { errorHandler, notFoundHandler } from './errors';
 import { createEvalRouter } from './eval/router';
 import { createOrdersRouter } from './orders/router';
+import { createRidersRouter } from './riders/router';
 
 export interface CreateAppOptions {
   enableEval?: boolean;
@@ -35,6 +36,18 @@ export function createApp(options: CreateAppOptions = {}): Express {
         jwtSecret: options.jwtSecret,
         enqueueDispatch:
           options.enqueueDispatch ?? (async () => undefined),
+      }),
+    );
+  }
+
+  if (options.pool && options.redis) {
+    app.use(
+      '/api/riders',
+      createRidersRouter({
+        pool: options.pool,
+        redis: options.redis,
+        redisPub: options.redisPub,
+        jwtSecret: options.jwtSecret,
       }),
     );
   }
