@@ -34,6 +34,18 @@ export function formatError(
   return { error: { code, message, details } };
 }
 
+export function asyncHandler(
+  fn: (
+    req: Parameters<RequestHandler>[0],
+    res: Parameters<RequestHandler>[1],
+    next: Parameters<RequestHandler>[2],
+  ) => Promise<unknown>,
+): RequestHandler {
+  return (req, res, next) => {
+    void fn(req, res, next).catch(next);
+  };
+}
+
 export const notFoundHandler: RequestHandler = (req, res) => {
   res
     .status(404)

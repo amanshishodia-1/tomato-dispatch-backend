@@ -4,7 +4,7 @@ import { createApp } from './app';
 import { config } from './config';
 import { runMigrations } from './db/migrate';
 import { closePool, pool } from './db/pool';
-import { closeRedisClients, connectRedisClients } from './redis';
+import { closeRedisClients, connectRedisClients, redisMain } from './redis';
 
 async function startWorker(): Promise<() => Promise<void>> {
   console.log('[worker] dispatch worker placeholder ready');
@@ -30,7 +30,12 @@ async function main(): Promise<void> {
   await connectRedisClients();
   const stopWorker = await startWorker();
 
-  const app = createApp();
+  const app = createApp({
+    enableEval: config.ENABLE_EVAL,
+    pool,
+    redis: redisMain,
+    jwtSecret: config.JWT_SECRET,
+  });
   const server = app.listen(config.PORT, '0.0.0.0', () => {
     console.log(`[server] listening on port ${config.PORT} (${config.NODE_ENV})`);
   });
