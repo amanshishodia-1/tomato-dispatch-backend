@@ -185,7 +185,7 @@ function allowedCancelStatuses(
     return ['PLACED', 'ACCEPTED', 'READY'];
   }
   if (actor.role === 'admin') {
-    return ['PLACED', 'ACCEPTED', 'READY'];
+    return ['PLACED', 'ACCEPTED', 'READY', 'PICKED_UP'];
   }
   throw new AppError(403, 'FORBIDDEN', 'Riders cannot cancel orders');
 }
@@ -200,18 +200,25 @@ async function publishOrderEvent(
     return;
   }
 
-  await redisPub.publish(
-    `order:${order.id}`,
-    JSON.stringify({
-      type: eventType,
-      order_id: order.id,
-      status: order.status,
-      previous_status: previousStatus,
-      version: order.version,
-      order,
-      at: new Date().toISOString(),
-    }),
-  );
+  try {
+    await redisPub.publish(
+      `order:${order.id}`,
+      JSON.stringify({
+        type: eventType,
+        order_id: order.id,
+        status: order.status,
+        previous_status: previousStatus,
+        version: order.version,
+        order,
+        at: new Date().toISOString(),
+      }),
+    );
+  } catch (err) {
+    console.error(
+      `[orders] failed to publish ${eventType} for order ${order.id}:`,
+      err,
+    );
+  }
 }
 
 export interface OrdersRouterDeps {
@@ -424,7 +431,15 @@ export function createOrdersRouter(deps: OrdersRouterDeps): Router {
           );
         }
 
-        await enqueueDispatch(updated.id);
+        try {
+          await enqueueDispatch(updated.id);
+        } catch (err) {
+          // Order READY is already committed; the 5s sweeper will recover dispatch.
+          console.error(
+            `[orders] failed to enqueue dispatch for READY order ${updated.id}:`,
+            err,
+          );
+        }
       } else if (targetStatus === 'PICKED_UP') {
         if (actor.role !== 'rider' || existing.rider_id !== actor.id) {
           throw new AppError(403, 'FORBIDDEN', 'Only the assigned rider can mark this order PICKED_UP');
@@ -500,6 +515,16 @@ export function createOrdersRouter(deps: OrdersRouterDeps): Router {
             `Role '${actor.role}' cannot cancel order in status ${existing.status}`,
           );
         }
+
+        // Expire any pending offer for the cancelled order so riders cannot accept it.
+        await pool.query(
+          `UPDATE offers
+           SET status = 'EXPIRED',
+               responded_at = now()
+           WHERE order_id = $1
+             AND status = 'PENDING'`,
+          [orderId],
+        );
       }
 
       if (!updated) {

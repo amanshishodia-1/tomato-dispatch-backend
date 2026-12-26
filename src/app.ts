@@ -2,6 +2,7 @@ import express, { type Express } from 'express';
 import type Redis from 'ioredis';
 import type { Pool } from 'pg';
 import { createAuthRouter } from './auth/router';
+import type { EnqueueDispatchOptions } from './dispatch/queue';
 import { errorHandler, notFoundHandler } from './errors';
 import { createEvalRouter } from './eval/router';
 import { createOrdersRouter } from './orders/router';
@@ -13,7 +14,10 @@ export interface CreateAppOptions {
   redis?: Redis;
   redisPub?: Redis;
   jwtSecret?: string;
-  enqueueDispatch?: (orderId: string) => Promise<void>;
+  enqueueDispatch?: (
+    orderId: string,
+    options?: EnqueueDispatchOptions,
+  ) => Promise<void>;
 }
 
 export function createApp(options: CreateAppOptions = {}): Express {
@@ -27,20 +31,20 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
   app.use('/api/auth', createAuthRouter(options.jwtSecret));
 
-  if (options.pool) {
+  if (options.pool && options.enqueueDispatch) {
+    const enqueueDispatch = options.enqueueDispatch;
     app.use(
       '/api/orders',
       createOrdersRouter({
         pool: options.pool,
         redisPub: options.redisPub,
         jwtSecret: options.jwtSecret,
-        enqueueDispatch:
-          options.enqueueDispatch ?? (async () => undefined),
+        enqueueDispatch: (orderId) => enqueueDispatch(orderId, { attempt: 1 }),
       }),
     );
   }
 
-  if (options.pool && options.redis) {
+  if (options.pool && options.redis && options.enqueueDispatch) {
     app.use(
       '/api/riders',
       createRidersRouter({
@@ -48,6 +52,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
         redis: options.redis,
         redisPub: options.redisPub,
         jwtSecret: options.jwtSecret,
+        enqueueDispatch: options.enqueueDispatch,
       }),
     );
   }

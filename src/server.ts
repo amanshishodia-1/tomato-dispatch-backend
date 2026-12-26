@@ -4,7 +4,14 @@ import { createApp } from './app';
 import { config } from './config';
 import { runMigrations } from './db/migrate';
 import { closePool, pool } from './db/pool';
-import { createDispatchQueue, enqueueDispatchJob } from './dispatch/queue';
+import {
+  createDispatchQueue,
+  createOfferExpiryQueue,
+  enqueueDispatchJob,
+  enqueueOfferExpiryJob,
+  type EnqueueDispatchOptions,
+} from './dispatch/queue';
+import { startDispatchWorkers } from './dispatch/worker';
 import {
   bullmqConnection,
   closeRedisClients,
@@ -12,13 +19,6 @@ import {
   redisMain,
   redisPub,
 } from './redis';
-
-async function startWorker(): Promise<() => Promise<void>> {
-  console.log('[worker] dispatch worker placeholder ready');
-  return async () => {
-    console.log('[worker] stopped');
-  };
-}
 
 function closeHttpServer(server: Server): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -35,8 +35,22 @@ function closeHttpServer(server: Server): Promise<void> {
 async function main(): Promise<void> {
   await runMigrations(pool);
   await connectRedisClients();
+
   const dispatchQueue = createDispatchQueue(bullmqConnection);
-  const stopWorker = await startWorker();
+  const offerExpiryQueue = createOfferExpiryQueue(bullmqConnection);
+
+  const enqueueDispatch = (orderId: string, options?: EnqueueDispatchOptions) =>
+    enqueueDispatchJob(dispatchQueue, orderId, options);
+  const enqueueOfferExpiry = (offerId: string, orderId: string, delayMs?: number) =>
+    enqueueOfferExpiryJob(offerExpiryQueue, offerId, orderId, delayMs);
+
+  const workers = startDispatchWorkers(bullmqConnection, {
+    pool,
+    redis: redisMain,
+    redisPub,
+    enqueueDispatch,
+    enqueueOfferExpiry,
+  });
 
   const app = createApp({
     enableEval: config.ENABLE_EVAL,
@@ -44,8 +58,9 @@ async function main(): Promise<void> {
     redis: redisMain,
     redisPub,
     jwtSecret: config.JWT_SECRET,
-    enqueueDispatch: (orderId) => enqueueDispatchJob(dispatchQueue, orderId),
+    enqueueDispatch,
   });
+
   const server = app.listen(config.PORT, '0.0.0.0', () => {
     console.log(`[server] listening on port ${config.PORT} (${config.NODE_ENV})`);
   });
@@ -60,8 +75,8 @@ async function main(): Promise<void> {
 
     try {
       await closeHttpServer(server);
-      await stopWorker();
-      await dispatchQueue.close();
+      await workers.stop();
+      await Promise.allSettled([dispatchQueue.close(), offerExpiryQueue.close()]);
       await closeRedisClients();
       await closePool();
       process.exit(0);

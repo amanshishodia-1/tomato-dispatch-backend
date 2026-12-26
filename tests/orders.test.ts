@@ -26,6 +26,7 @@ function createInMemoryOrderEnv() {
     [ADMIN_ID, 'admin'],
   ]);
   const orders = new Map<string, OrderRow>();
+  const offers = new Map<string, { id: string; order_id: string; status: string }>();
   const published: Array<{ channel: string; message: string }> = [];
   const enqueued: string[] = [];
 
@@ -189,6 +190,18 @@ function createInMemoryOrderEnv() {
         return { rows: [{ ...row }], rowCount: 1 };
       }
 
+      if (normalized.startsWith("UPDATE offers SET status = 'EXPIRED'")) {
+        const targetOrderId = String(params[0]);
+        let count = 0;
+        for (const offer of offers.values()) {
+          if (offer.order_id === targetOrderId && offer.status === 'PENDING') {
+            offer.status = 'EXPIRED';
+            count += 1;
+          }
+        }
+        return { rows: [], rowCount: count };
+      }
+
       throw new Error(`Unexpected SQL in fake pool: ${normalized}`);
     }),
   } as unknown as Pool;
@@ -211,7 +224,7 @@ function createInMemoryOrderEnv() {
     enqueueDispatch,
   });
 
-  return { app, orders, published, enqueued };
+  return { app, orders, offers, published, enqueued, redisPub, enqueueDispatch };
 }
 
 const sampleOrderBody = {
@@ -447,13 +460,6 @@ describe('Orders module', () => {
     expect(pickedUp.body.version).toBe(3);
     expect(pickedUp.body.picked_up_at).toBeTruthy();
 
-    const adminCancelAfterPickup = await request(app)
-      .post(`/api/orders/${orderId}/status`)
-      .set('Authorization', `Bearer ${adminToken}`)
-      .send({ status: 'CANCELLED' });
-    expect(adminCancelAfterPickup.status).toBe(409);
-    expect(adminCancelAfterPickup.body.error.code).toBe('ILLEGAL_TRANSITION');
-
     const delivered = await request(app)
       .post(`/api/orders/${orderId}/status`)
       .set('Authorization', `Bearer ${riderToken}`)
@@ -462,6 +468,13 @@ describe('Orders module', () => {
     expect(delivered.body.status).toBe('DELIVERED');
     expect(delivered.body.version).toBe(4);
     expect(delivered.body.delivered_at).toBeTruthy();
+
+    const adminCancelDelivered = await request(app)
+      .post(`/api/orders/${orderId}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'CANCELLED' });
+    expect(adminCancelDelivered.status).toBe(409);
+    expect(adminCancelDelivered.body.error.code).toBe('ILLEGAL_TRANSITION');
 
     expect(published).toHaveLength(5);
     expect(published.map((e) => JSON.parse(e.message).status)).toEqual([
@@ -473,8 +486,66 @@ describe('Orders module', () => {
     ]);
   });
 
-  it('enforces cancellation rules for customer, restaurant, rider, and admin', async () => {
-    const { app, orders } = createInMemoryOrderEnv();
+  it('allows admin to cancel in PICKED_UP and expires PENDING offers on cancel', async () => {
+    const { app, orders, offers } = createInMemoryOrderEnv();
+
+    const created = await request(app)
+      .post('/api/orders')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .set('Idempotency-Key', 'idem-admin-pickup-cancel')
+      .send(sampleOrderBody);
+    const orderId = created.body.id as string;
+    const row = orders.get(orderId)!;
+    row.status = 'PICKED_UP';
+    row.rider_id = RIDER_ID;
+    offers.set('offer-1', { id: 'offer-1', order_id: orderId, status: 'PENDING' });
+
+    const res = await request(app)
+      .post(`/api/orders/${orderId}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'CANCELLED' });
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('CANCELLED');
+    expect(offers.get('offer-1')?.status).toBe('EXPIRED');
+  });
+
+  it('does not fail requests when publishOrderEvent or READY enqueueDispatch throws', async () => {
+    const { app, orders, redisPub, enqueueDispatch } = createInMemoryOrderEnv();
+    (redisPub.publish as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new Error('Redis publish down'),
+    );
+    (enqueueDispatch as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new Error('BullMQ down'),
+    );
+
+    const created = await request(app)
+      .post('/api/orders')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .set('Idempotency-Key', 'idem-resilient-1')
+      .send(sampleOrderBody);
+    expect(created.status).toBe(201);
+
+    const orderId = created.body.id as string;
+    orders.get(orderId)!.payment_status = 'SUCCEEDED';
+
+    const accepted = await request(app)
+      .post(`/api/orders/${orderId}/status`)
+      .set('Authorization', `Bearer ${restaurantToken}`)
+      .send({ status: 'ACCEPTED' });
+    expect(accepted.status).toBe(200);
+    expect(accepted.body.status).toBe('ACCEPTED');
+
+    const ready = await request(app)
+      .post(`/api/orders/${orderId}/status`)
+      .set('Authorization', `Bearer ${restaurantToken}`)
+      .send({ status: 'READY' });
+    expect(ready.status).toBe(200);
+    expect(ready.body.status).toBe('READY');
+    expect(enqueueDispatch).toHaveBeenCalledWith(orderId, { attempt: 1 });
+  });
+
+  it('enforces cancellation rules for customer, restaurant, rider, and admin and expires pending offers', async () => {
+    const { app, orders, offers } = createInMemoryOrderEnv();
 
     const created = await request(app)
       .post('/api/orders')
@@ -482,6 +553,11 @@ describe('Orders module', () => {
       .set('Idempotency-Key', 'idem-cancel-1')
       .send(sampleOrderBody);
     const orderId = created.body.id as string;
+    offers.set('offer-cancel-1', {
+      id: 'offer-cancel-1',
+      order_id: orderId,
+      status: 'PENDING',
+    });
 
     const riderCancel = await request(app)
       .post(`/api/orders/${orderId}/status`)
@@ -498,6 +574,7 @@ describe('Orders module', () => {
       .send({ status: 'CANCELLED' });
     expect(customerCancelReady.status).toBe(409);
     expect(customerCancelReady.body.error.code).toBe('ILLEGAL_TRANSITION');
+    expect(offers.get('offer-cancel-1')?.status).toBe('PENDING');
 
     const restaurantCancelReady = await request(app)
       .post(`/api/orders/${orderId}/status`)
@@ -506,5 +583,6 @@ describe('Orders module', () => {
     expect(restaurantCancelReady.status).toBe(200);
     expect(restaurantCancelReady.body.status).toBe('CANCELLED');
     expect(restaurantCancelReady.body.cancelled_at).toBeTruthy();
+    expect(offers.get('offer-cancel-1')?.status).toBe('EXPIRED');
   });
 });

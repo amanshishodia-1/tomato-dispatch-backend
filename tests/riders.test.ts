@@ -147,7 +147,13 @@ describe('riders HTTP endpoints', () => {
   it('POST /api/riders/:id/location enforces role and self ownership', async () => {
     const { redis, redisPub } = createFakeRedisEnv();
     const pool = { query: vi.fn() } as unknown as Pool;
-    const app = createApp({ pool, redis, redisPub, jwtSecret: TEST_SECRET });
+    const app = createApp({
+      pool,
+      redis,
+      redisPub,
+      jwtSecret: TEST_SECRET,
+      enqueueDispatch: vi.fn(async () => undefined),
+    });
 
     const customerRes = await request(app)
       .post(`/api/riders/${RIDER_1}/location`)
@@ -165,7 +171,13 @@ describe('riders HTTP endpoints', () => {
   it('POST /api/riders/:id/location rejects out-of-range coordinates with 400', async () => {
     const { redis, redisPub } = createFakeRedisEnv();
     const pool = { query: vi.fn() } as unknown as Pool;
-    const app = createApp({ pool, redis, redisPub, jwtSecret: TEST_SECRET });
+    const app = createApp({
+      pool,
+      redis,
+      redisPub,
+      jwtSecret: TEST_SECRET,
+      enqueueDispatch: vi.fn(async () => undefined),
+    });
 
     const res = await request(app)
       .post(`/api/riders/${RIDER_1}/location`)
@@ -183,7 +195,13 @@ describe('riders HTTP endpoints', () => {
         return { rows: [{ id: ORDER_1 }], rowCount: 1 };
       }),
     } as unknown as Pool;
-    const app = createApp({ pool, redis, redisPub, jwtSecret: TEST_SECRET });
+    const app = createApp({
+      pool,
+      redis,
+      redisPub,
+      jwtSecret: TEST_SECRET,
+      enqueueDispatch: vi.fn(async () => undefined),
+    });
 
     const first = await request(app)
       .post(`/api/riders/${RIDER_1}/location`)
@@ -224,7 +242,13 @@ describe('riders HTTP endpoints', () => {
     const pool = {
       query: vi.fn(async () => ({ rows: offerRows, rowCount: offerRows.length })),
     } as unknown as Pool;
-    const app = createApp({ pool, redis, redisPub, jwtSecret: TEST_SECRET });
+    const app = createApp({
+      pool,
+      redis,
+      redisPub,
+      jwtSecret: TEST_SECRET,
+      enqueueDispatch: vi.fn(async () => undefined),
+    });
 
     const other = await request(app)
       .get(`/api/riders/${RIDER_1}/offers`)
