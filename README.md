@@ -4,11 +4,11 @@ Food-delivery dispatch backend built with TypeScript, Node 22, Express 4, Postgr
 
 API and BullMQ workers run in **one process** (one deployable). PostgreSQL is the source of truth; Redis handles geo presence, rate limiting, pub/sub fanout, and BullMQ queues.
 
-- **Live URL:** `https://<your-render-url>.onrender.com` *(replace after Render Blueprint deploy)*
-- **Health:** `GET /health` → `{"ok":true}`
-- **Live Demo UI:** `GET /demo` — guided single-file browser flow (create actors → order → WebCrypto-signed webhook → dispatch → accept → simulated ride → live SSE map & grounded AI support)
-- **Interactive API docs (Swagger UI):** `GET /docs`
-- **Raw OpenAPI 3.0.3 JSON:** `GET /docs/openapi.json`
+- **Live URL:** https://tomato-dispatch-backend-x8nq.onrender.com
+- **Health:** `GET /health` → https://tomato-dispatch-backend-x8nq.onrender.com/health (`{"ok":true}`)
+- **Live Demo UI:** `GET /demo` → https://tomato-dispatch-backend-x8nq.onrender.com/demo — guided single-file browser flow (create actors → order → WebCrypto-signed webhook → dispatch → accept → simulated ride → live SSE map & grounded AI support)
+- **Interactive API docs (Swagger UI):** `GET /docs` → https://tomato-dispatch-backend-x8nq.onrender.com/docs
+- **Raw OpenAPI 3.0.3 JSON:** `GET /docs/openapi.json` → https://tomato-dispatch-backend-x8nq.onrender.com/docs/openapi.json
 
 ---
 
@@ -227,11 +227,11 @@ curl -N -H "Authorization: Bearer $CUSTOMER_TOKEN" \
 ## Final Evaluator Checklist
 
 - [x] `npm run build` (`tsc` strict + migrations copied) passes cleanly
-- [x] `npm test` (`70/70` tests, including real Postgres + Redis race tests) passes
+- [x] `npm test` (`72/72` tests, including real Postgres + Redis race tests) passes
 - [x] Local `/health` (`200 {"ok":true}`) and `/docs` (`200` Swagger UI + `/docs/openapi.json`) verified
 - [x] `ENABLE_EVAL=true` and `PAYMENT_WEBHOOK_SECRET=whsec_aiopen_r2_test` configured in `.env.example` and `render.yaml`
 - [x] Full local flow verified (eval → create → webhook + replay → ACCEPTED → READY → offer → accept → PICKED_UP → SSE → support → delay)
 - [x] Simulator 300 orders / 100 riders / 2 min passes locally with **0 double-assignments** and **0 riders over capacity**
 - [x] SSE live tracking streams `snapshot`, `location`, `status`, `assigned`, `payment`, and `: ping`
 - [x] `.env` is ignored and has never been committed in git history
-- [ ] **Render live deploy:** apply `render.yaml` Blueprint in Render Dashboard, replace `<your-render-url>` above, verify live `/health` + `/docs`, and run `scripts/simulate.ts` against the live URL
+- [ ] **Render live deploy:** verify live `/health`, `/docs`, `/demo`, and run `scripts/simulate.ts` against https://tomato-dispatch-backend-x8nq.onrender.com
