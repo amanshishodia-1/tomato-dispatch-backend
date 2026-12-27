@@ -1,3 +1,4 @@
+import path from 'node:path';
 import express, { type Express } from 'express';
 import type Redis from 'ioredis';
 import type { Pool } from 'pg';
@@ -49,6 +50,10 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
   app.get('/health', (_req, res) => {
     res.status(200).json({ ok: true });
+  });
+
+  app.get('/demo', (_req, res) => {
+    res.sendFile(path.resolve(process.cwd(), 'public', 'demo.html'));
   });
 
   app.get('/docs/openapi.json', (_req, res) => {

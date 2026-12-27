@@ -2,7 +2,7 @@ import { Router } from 'express';
 import type Redis from 'ioredis';
 import type { Pool } from 'pg';
 import { z } from 'zod';
-import { createRequireAuth, type AuthenticatedActor } from '../auth/jwt';
+import { verifyToken, type AuthenticatedActor } from '../auth/jwt';
 import { AppError, asyncHandler } from '../errors';
 import {
   serializeOrder,
@@ -133,18 +133,46 @@ export interface TrackingRouterDeps {
   jwtSecret?: string;
 }
 
+function authenticateTrackRequest(
+  authorizationHeader: string | undefined,
+  queryToken: unknown,
+  jwtSecret: string | undefined,
+): AuthenticatedActor {
+  if (authorizationHeader) {
+    const parts = authorizationHeader.split(' ');
+    if (parts.length !== 2 || parts[0] !== 'Bearer' || !parts[1]) {
+      throw new AppError(
+        401,
+        'UNAUTHORIZED',
+        'Authorization header must use Bearer <token>',
+      );
+    }
+    return verifyToken(parts[1], jwtSecret);
+  }
+
+  // EventSource in browsers cannot set custom headers, so this SSE route alone
+  // also accepts ?token=<jwt> using the exact same HS256 JWT verification.
+  if (typeof queryToken === 'string' && queryToken.length > 0) {
+    return verifyToken(queryToken, jwtSecret);
+  }
+
+  throw new AppError(401, 'UNAUTHORIZED', 'Missing Authorization header');
+}
+
 export function createTrackingRouter(deps: TrackingRouterDeps): Router {
   const { pool, redis, redisSub, jwtSecret } = deps;
   const router = Router();
-  const requireAuthMiddleware = createRequireAuth(jwtSecret);
   const hub = new OrderEventHub(redisSub);
 
   router.get(
     '/:id/track',
-    requireAuthMiddleware,
     asyncHandler(async (req, res) => {
       const orderId = uuidSchema.parse(req.params.id);
-      const actor = req.actor as AuthenticatedActor;
+      const actor = authenticateTrackRequest(
+        req.headers.authorization,
+        req.query.token,
+        jwtSecret,
+      );
 
       const orderResult = await pool.query<OrderRow>(
         'SELECT * FROM orders WHERE id = $1',

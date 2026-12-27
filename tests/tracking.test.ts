@@ -164,6 +164,66 @@ describe('GET /api/orders/:id/track SSE (real Postgres + Redis)', () => {
       .get(`/api/orders/${orderId}/track`)
       .set('Authorization', `Bearer ${rider.token}`);
     expect(riderRes.status).toBe(403);
+
+    const badQueryToken = await request(`http://127.0.0.1:${port}`).get(
+      `/api/orders/${orderId}/track?token=bad-token`,
+    );
+    expect(badQueryToken.status).toBe(401);
+
+    const demoRes = await request(`http://127.0.0.1:${port}`).get('/demo');
+    expect(demoRes.status).toBe(200);
+    expect(demoRes.headers['content-type']).toContain('text/html');
+    expect(demoRes.text).toContain('Tomato Dispatch — Live Demo');
+  });
+
+  it('supports ?token= query param on GET /api/orders/:id/track for EventSource', async () => {
+    const owner = await seedActor('customer');
+    const rest = await seedActor('restaurant');
+    const orderId = crypto.randomUUID();
+    orderIds.push(orderId);
+
+    await pool.query(
+      `INSERT INTO orders (
+         id, customer_id, restaurant_id, status, total,
+         pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
+         payment_status, idempotency_key, request_hash, version, placed_at
+       )
+       VALUES ($1, $2, $3, 'PLACED', 100, 12.97, 77.59, 13.06, 77.59, 'PENDING', $4, 'trk-q', 0, now())`,
+      [orderId, owner.id, rest.id, `trk-q-${orderId}`],
+    );
+
+    const firstEvent = await new Promise<Record<string, unknown>>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        req.destroy();
+        reject(new Error('Timed out waiting for ?token= SSE snapshot'));
+      }, 4000);
+      const req = http.get(
+        `http://127.0.0.1:${port}/api/orders/${orderId}/track?token=${encodeURIComponent(owner.token)}`,
+        (res) => {
+          expect(res.statusCode).toBe(200);
+          let buf = '';
+          res.on('data', (chunk) => {
+            buf += chunk.toString('utf8');
+            const idx = buf.indexOf('\n\n');
+            if (idx !== -1) {
+              const line = buf.slice(0, idx);
+              clearTimeout(timeout);
+              req.destroy();
+              resolve(JSON.parse(line.replace(/^data: /, '')) as Record<string, unknown>);
+            }
+          });
+        },
+      );
+      req.on('error', (err) => {
+        clearTimeout(timeout);
+        reject(err);
+      });
+    });
+
+    expect(firstEvent).toMatchObject({
+      type: 'snapshot',
+      order: { id: orderId, status: 'PLACED' },
+    });
   });
 
   it('streams snapshot first, then forwards location and status events with ETA', async () => {

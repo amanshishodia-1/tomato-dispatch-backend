@@ -6,6 +6,7 @@ API and BullMQ workers run in **one process** (one deployable). PostgreSQL is th
 
 - **Live URL:** `https://<your-render-url>.onrender.com` *(replace after Render Blueprint deploy)*
 - **Health:** `GET /health` → `{"ok":true}`
+- **Live Demo UI:** `GET /demo` — guided single-file browser flow (create actors → order → WebCrypto-signed webhook → dispatch → accept → simulated ride → live SSE map & grounded AI support)
 - **Interactive API docs (Swagger UI):** `GET /docs`
 - **Raw OpenAPI 3.0.3 JSON:** `GET /docs/openapi.json`
 
@@ -96,7 +97,7 @@ Authenticated endpoints accept `Authorization: Bearer <HS256 JWT>` with `{ sub: 
 | `POST /api/orders` | `customer` (RL `600/min/customer`) | Requires `Idempotency-Key` header; creates `PLACED`/`PENDING` (`201`). Same key+body → `200` existing order. Same key+different body → `409 IDEMPOTENCY_KEY_REUSED` |
 | `GET /api/orders/:id` | Owner customer, restaurant, assigned rider, or `admin` | `200` Order / `403` / `404` |
 | `POST /api/orders/:id/status` | Role-scoped | Guarded `UPDATE ... WHERE id AND status=expected`, sets `*_at`, `version+1`, publishes to `order:{id}`. `ACCEPTED` requires `payment_status='SUCCEEDED'` (`409 PAYMENT_PENDING`). `READY` enqueues dispatch. Cancel rules: customer (`PLACED`/`ACCEPTED`), restaurant (`PLACED`/`ACCEPTED`/`READY`), admin (`PLACED`/`ACCEPTED`/`READY`/`PICKED_UP`), rider forbidden. Cancelling expires pending offers. |
-| `GET /api/orders/:id/track` | Owner customer or `admin` | SSE (`text/event-stream`). Sends `snapshot` first, streams `status`/`location`/`assigned`/`payment` with `eta_minutes`, `: ping` every 15s |
+| `GET /api/orders/:id/track` | Owner customer or `admin` (`Authorization` header or `?token=` query param for `EventSource`) | SSE (`text/event-stream`). Sends `snapshot` first, streams `status`/`location`/`assigned`/`payment` with `eta_minutes`, `: ping` every 15s |
 | `GET /api/orders/:id/delay` | `admin` or owning `restaurant` | `classifyDelay` output `{ reason, evidence }` |
 | `POST /api/riders/:id/location` | `rider` self (RL `120/min/rider`) | Redis-only pipeline (`GEOADD riders:geo` + `HSET rider:{id}`); publishes to active `order:{id}` throttled 1/2s; `200 {"ok":true}` |
 | `GET /api/riders/:id/offers` | `rider` self | `200 {"offers":[{"offer_id","order_id"}]}` (active non-expired `PENDING` only) |
@@ -217,7 +218,7 @@ curl -N -H "Authorization: Bearer $CUSTOMER_TOKEN" \
 - **Single-order-per-offer dispatch:** riders can carry up to `capacity` concurrent orders, but routes are not batched or optimized across stops (next: multi-order pickup/drop clustering with detour caps).
 - **Static ETA & pricing:** ETA uses haversine distance at a constant 25 km/h with no road graph, traffic, or restaurant prep-time prediction; no surge pricing multiplier exists yet.
 - **Single-region / single-city Redis keyspace:** all riders live in one `riders:geo` sorted set; scaling to multiple cities needs shard keys (e.g., `riders:geo:{cityId}` or geohash prefix) and regional Postgres read replicas.
-- **SSE fanout across replicas:** `OrderEventHub` shares one `redisSub` per API process, which works cleanly for horizontal scaling since Redis pub/sub broadcasts to every instance, but SSE auth currently requires `Authorization` header (browser `EventSource` clients would need a short-lived query token or cookie).
+- **SSE fanout across replicas:** `OrderEventHub` shares one `redisSub` per API process, which works cleanly for horizontal scaling since Redis pub/sub broadcasts to every instance. Because browser `EventSource` cannot send custom headers, `GET /api/orders/:id/track` alone also accepts `?token=<jwt>` (same HS256 verification).
 - **Observability & eval cleanup:** metrics are stdout logs + script reports; production needs Prometheus/OpenTelemetry metrics, structured JSON logging, dead-letter queue alerting, and a cleanup endpoint for eval actors.
 - **Unresolved operational note:** `scripts/sign-webhook.ts` currently generates a new `evt_` + timestamp on every run; pass/add a fixed event ID if replaying via that script directly.
 
