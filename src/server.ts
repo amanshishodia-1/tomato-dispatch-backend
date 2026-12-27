@@ -18,6 +18,7 @@ import {
   connectRedisClients,
   redisMain,
   redisPub,
+  redisSub,
 } from './redis';
 
 function closeHttpServer(server: Server): Promise<void> {
@@ -57,6 +58,7 @@ async function main(): Promise<void> {
     pool,
     redis: redisMain,
     redisPub,
+    redisSub,
     jwtSecret: config.JWT_SECRET,
     paymentWebhookSecret: config.PAYMENT_WEBHOOK_SECRET,
     enqueueDispatch,

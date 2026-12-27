@@ -8,12 +8,14 @@ import { createEvalRouter } from './eval/router';
 import { createOrdersRouter } from './orders/router';
 import { createPaymentsRouter } from './payments/router';
 import { createRidersRouter } from './riders/router';
+import { createTrackingRouter } from './tracking/router';
 
 export interface CreateAppOptions {
   enableEval?: boolean;
   pool?: Pool;
   redis?: Redis;
   redisPub?: Redis;
+  redisSub?: Redis;
   jwtSecret?: string;
   paymentWebhookSecret?: string;
   enqueueDispatch?: (
@@ -55,6 +57,18 @@ export function createApp(options: CreateAppOptions = {}): Express {
         redisPub: options.redisPub,
         jwtSecret: options.jwtSecret,
         enqueueDispatch: (orderId) => enqueueDispatch(orderId, { attempt: 1 }),
+      }),
+    );
+  }
+
+  if (options.pool && options.redis && options.redisSub) {
+    app.use(
+      '/api/orders',
+      createTrackingRouter({
+        pool: options.pool,
+        redis: options.redis,
+        redisSub: options.redisSub,
+        jwtSecret: options.jwtSecret,
       }),
     );
   }
