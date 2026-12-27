@@ -20,6 +20,8 @@ const customerToken = signToken({ id: CUSTOMER_ID, role: 'customer' }, TEST_SECR
 
 function createFakeRedisEnv(nowMs: number = Date.now()) {
   const hashes = new Map<string, Record<string, string>>();
+  const sets = new Map<string, Set<string>>();
+  const strings = new Map<string, string>();
   const throttleKeys = new Map<string, number>();
   const geoaddCalls: unknown[][] = [];
   const published: Array<{ channel: string; message: string }> = [];
@@ -29,15 +31,29 @@ function createFakeRedisEnv(nowMs: number = Date.now()) {
     eval: vi.fn(async () => [1, 0]),
     hget: vi.fn(async (key: string, field: string) => hashes.get(key)?.[field] ?? null),
     geosearch: vi.fn(async () => geoSearchResults),
+    sadd: vi.fn(async (key: string, ...members: string[]) => {
+      const s = sets.get(key) ?? new Set<string>();
+      members.forEach((m) => s.add(m));
+      sets.set(key, s);
+      return members.length;
+    }),
+    srem: vi.fn(async (key: string, ...members: string[]) => {
+      const s = sets.get(key);
+      if (!s) return 0;
+      members.forEach((m) => s.delete(m));
+      return members.length;
+    }),
+    smembers: vi.fn(async (key: string) => [...(sets.get(key) ?? [])]),
+    exists: vi.fn(async (key: string) => (strings.has(key) ? 1 : 0)),
     set: vi.fn(
       async (
         key: string,
-        _value: string,
-        _mode: string,
-        ttlMs: number,
-        condition: string,
+        value: string,
+        _mode?: string,
+        ttlMs?: number,
+        condition?: string,
       ) => {
-        if (condition === 'NX') {
+        if (condition === 'NX' && ttlMs !== undefined) {
           const existingExpiry = throttleKeys.get(key);
           if (existingExpiry !== undefined && existingExpiry > nowMs) {
             return null;
@@ -45,6 +61,7 @@ function createFakeRedisEnv(nowMs: number = Date.now()) {
           throttleKeys.set(key, nowMs + ttlMs);
           return 'OK';
         }
+        strings.set(key, value);
         return 'OK';
       },
     ),
@@ -71,6 +88,30 @@ function createFakeRedisEnv(nowMs: number = Date.now()) {
         }),
         hget: vi.fn((key: string, field: string) => {
           ops.push(() => [null, hashes.get(key)?.[field] ?? null]);
+          return pipe;
+        }),
+        smembers: vi.fn((key: string) => {
+          ops.push(() => [null, [...(sets.get(key) ?? [])]]);
+          return pipe;
+        }),
+        exists: vi.fn((key: string) => {
+          ops.push(() => [null, strings.has(key) ? 1 : 0]);
+          return pipe;
+        }),
+        sadd: vi.fn((key: string, ...members: string[]) => {
+          ops.push(() => {
+            const s = sets.get(key) ?? new Set<string>();
+            members.forEach((m) => s.add(m));
+            sets.set(key, s);
+            return [null, members.length];
+          });
+          return pipe;
+        }),
+        set: vi.fn((key: string, value: string) => {
+          ops.push(() => {
+            strings.set(key, value);
+            return [null, 'OK'];
+          });
           return pipe;
         }),
         exec: vi.fn(async () => ops.map((fn) => fn())),
@@ -235,6 +276,8 @@ describe('riders HTTP endpoints', () => {
       lat: 12.9716,
       lng: 77.5946,
     });
+    // First cold ping queried PG once and repopulated Redis; second ping skipped PG completely.
+    expect(pool.query).toHaveBeenCalledTimes(1);
   });
 
   it('GET /api/riders/:id/offers returns exact shape and enforces rider self access', async () => {

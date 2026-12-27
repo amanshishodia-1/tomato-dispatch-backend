@@ -10,6 +10,7 @@ import {
 } from '../auth/jwt';
 import { AppError, asyncHandler } from '../errors';
 import { createRateLimiter } from '../middleware/rateLimit';
+import { riderActiveOrdersKey } from '../riders/presence';
 
 export type OrderStatus =
   | 'PLACED'
@@ -234,9 +235,10 @@ export function createOrdersRouter(deps: OrdersRouterDeps): Router {
   const { pool, redis, redisPub, jwtSecret, enqueueDispatch } = deps;
   const router = Router();
   const requireAuthMiddleware = createRequireAuth(jwtSecret);
-  const createOrderLimiter: RequestHandler = redis
-    ? createRateLimiter({ redis, bucket: 'orders', maxPerMinute: 600 })
-    : (_req, _res, next) => next();
+  const createOrderLimiter: RequestHandler = createRateLimiter({
+    bucket: 'orders',
+    maxPerMinute: 600,
+  });
 
   router.post(
     '/',
@@ -538,6 +540,22 @@ export function createOrdersRouter(deps: OrdersRouterDeps): Router {
       }
 
       const serialized = serializeOrder(updated);
+
+      if (
+        redis &&
+        updated.rider_id &&
+        (updated.status === 'DELIVERED' || updated.status === 'CANCELLED')
+      ) {
+        try {
+          await redis.srem(riderActiveOrdersKey(updated.rider_id), updated.id);
+        } catch (err) {
+          console.error(
+            `[orders] failed to remove ${updated.id} from rider:${updated.rider_id}:active_orders:`,
+            err,
+          );
+        }
+      }
+
       await publishOrderEvent(
         redisPub,
         serialized,

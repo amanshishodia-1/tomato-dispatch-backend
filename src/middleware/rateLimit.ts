@@ -2,7 +2,7 @@ import type { Request, RequestHandler } from 'express';
 import type Redis from 'ioredis';
 import { AppError } from '../errors';
 
-// Atomic Redis token-bucket check-and-consume script.
+// Atomic Redis token-bucket check-and-consume script (kept for multi-instance deployments).
 // KEYS[1] = bucket hash key
 // ARGV[1] = capacity (max tokens)
 // ARGV[2] = refill rate (tokens per ms)
@@ -77,12 +77,93 @@ export async function consumeTokenBucket(
   return { allowed, retryAfterSeconds };
 }
 
+interface MemoryBucketState {
+  tokens: number;
+  lastRefillMs: number;
+}
+
+export class MemoryTokenBucketStore {
+  private readonly buckets = new Map<string, MemoryBucketState>();
+
+  consume(
+    key: string,
+    capacity: number,
+    windowMs: number = 60_000,
+    nowMs: number = Date.now(),
+  ): RateLimitResult {
+    const refillRatePerMs = capacity / windowMs;
+    const existing = this.buckets.get(key);
+
+    let tokens = capacity;
+    let lastRefillMs = nowMs;
+
+    if (existing) {
+      const elapsed = Math.max(0, nowMs - existing.lastRefillMs);
+      tokens = Math.min(capacity, existing.tokens + elapsed * refillRatePerMs);
+      lastRefillMs = nowMs;
+    }
+
+    if (tokens >= 1) {
+      this.buckets.set(key, { tokens: tokens - 1, lastRefillMs });
+      this.pruneIfLarge(nowMs, windowMs * 2);
+      return { allowed: true, retryAfterSeconds: 0 };
+    }
+
+    const deficit = 1 - tokens;
+    const retryAfterSeconds = Math.max(1, Math.ceil(deficit / refillRatePerMs / 1000));
+    this.buckets.set(key, { tokens, lastRefillMs });
+    this.pruneIfLarge(nowMs, windowMs * 2);
+    return { allowed: false, retryAfterSeconds };
+  }
+
+  private pruneIfLarge(nowMs: number, maxIdleMs: number): void {
+    if (this.buckets.size < 1000) {
+      return;
+    }
+    for (const [k, state] of this.buckets) {
+      if (nowMs - state.lastRefillMs > maxIdleMs) {
+        this.buckets.delete(k);
+      }
+    }
+  }
+}
+
 export interface RateLimitOptions {
-  redis: Redis;
+  redis?: Redis;
   bucket: string;
   maxPerMinute: number;
   windowMs?: number;
   keyGenerator?: (req: Request) => string;
+  store?: 'memory' | 'redis';
+}
+
+export function createMemoryRateLimiter(
+  options: Omit<RateLimitOptions, 'redis' | 'store'>,
+): RequestHandler {
+  const {
+    bucket,
+    maxPerMinute,
+    windowMs = 60_000,
+    keyGenerator = (req) => req.actor?.id ?? req.ip ?? 'unknown',
+  } = options;
+  const store = new MemoryTokenBucketStore();
+
+  return (req, res, next) => {
+    const key = `${bucket}:${keyGenerator(req)}`;
+    const result = store.consume(key, maxPerMinute, windowMs);
+    if (result.allowed) {
+      next();
+      return;
+    }
+    res.setHeader('Retry-After', String(result.retryAfterSeconds));
+    next(
+      new AppError(
+        429,
+        'RATE_LIMITED',
+        `Rate limit exceeded for ${bucket}. Retry after ${result.retryAfterSeconds}s.`,
+      ),
+    );
+  };
 }
 
 export function createRateLimiter(options: RateLimitOptions): RequestHandler {
@@ -92,7 +173,12 @@ export function createRateLimiter(options: RateLimitOptions): RequestHandler {
     maxPerMinute,
     windowMs = 60_000,
     keyGenerator = (req) => req.actor?.id ?? req.ip ?? 'unknown',
+    store = 'memory',
   } = options;
+
+  if (store === 'memory' || !redis) {
+    return createMemoryRateLimiter({ bucket, maxPerMinute, windowMs, keyGenerator });
+  }
 
   return (req, res, next) => {
     const subject = keyGenerator(req);

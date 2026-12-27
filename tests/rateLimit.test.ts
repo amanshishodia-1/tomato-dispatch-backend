@@ -8,6 +8,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { errorHandler } from '../src/errors';
 import {
+  MemoryTokenBucketStore,
   consumeTokenBucket,
   createRateLimiter,
 } from '../src/middleware/rateLimit';
@@ -66,7 +67,7 @@ describe('Redis token-bucket rate limiter', () => {
     });
     app.post(
       '/limited',
-      createRateLimiter({ redis, bucket, maxPerMinute: 2 }),
+      createRateLimiter({ redis, bucket, maxPerMinute: 2, store: 'redis' }),
       (_req, res) => {
         res.status(200).json({ ok: true });
       },
@@ -99,7 +100,12 @@ describe('Redis token-bucket rate limiter', () => {
       const app = express();
       app.post(
         '/limited',
-        createRateLimiter({ redis: brokenRedis, bucket: 'orders', maxPerMinute: 600 }),
+        createRateLimiter({
+          redis: brokenRedis,
+          bucket: 'orders',
+          maxPerMinute: 600,
+          store: 'redis',
+        }),
         (_req, res) => {
           res.status(200).json({ ok: true });
         },
@@ -112,5 +118,33 @@ describe('Redis token-bucket rate limiter', () => {
     } finally {
       errSpy.mockRestore();
     }
+  });
+
+  it('in-memory token bucket enforces limit, returns 429 + Retry-After, and refills with 0 Redis calls', async () => {
+    const store = new MemoryTokenBucketStore();
+    const t0 = 1_700_000_000_000;
+    expect(store.consume('k1', 2, 60_000, t0).allowed).toBe(true);
+    expect(store.consume('k1', 2, 60_000, t0).allowed).toBe(true);
+    const blocked = store.consume('k1', 2, 60_000, t0);
+    expect(blocked.allowed).toBe(false);
+    expect(blocked.retryAfterSeconds).toBe(30);
+    expect(store.consume('k1', 2, 60_000, t0 + 30_000).allowed).toBe(true);
+
+    const app = express();
+    app.post(
+      '/mem-limited',
+      createRateLimiter({ bucket: 'pings', maxPerMinute: 2 }),
+      (_req, res) => {
+        res.status(200).json({ ok: true });
+      },
+    );
+    app.use(errorHandler);
+
+    expect((await request(app).post('/mem-limited')).status).toBe(200);
+    expect((await request(app).post('/mem-limited')).status).toBe(200);
+    const limited = await request(app).post('/mem-limited');
+    expect(limited.status).toBe(429);
+    expect(Number(limited.headers['retry-after'])).toBeGreaterThanOrEqual(1);
+    expect(limited.body.error.code).toBe('RATE_LIMITED');
   });
 });

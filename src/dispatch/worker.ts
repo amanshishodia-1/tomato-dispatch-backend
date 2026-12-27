@@ -16,7 +16,7 @@ import {
 const SEARCH_RADII_KM = [2, 5, 10] as const;
 const MAX_CANDIDATES_PER_RADIUS = 100;
 const PG_UNIQUE_VIOLATION = '23505';
-export const SWEEP_INTERVAL_MS = 5_000;
+export const SWEEP_INTERVAL_MS = 10_000;
 
 export interface DispatchDeps {
   pool: Pool;
@@ -464,7 +464,7 @@ export function startDispatchWorkers(
     },
     {
       connection: dispatchConn,
-      concurrency: 10,
+      concurrency: 5,
     },
   );
 
@@ -475,7 +475,7 @@ export function startDispatchWorkers(
     },
     {
       connection: expiryConn,
-      concurrency: 10,
+      concurrency: 5,
     },
   );
 
@@ -520,6 +520,6 @@ export function startDispatchWorkers(
     console.log('[worker] dispatch, offer-expiry, and sweeper stopped');
   };
 
-  console.log('[worker] dispatch, offer-expiry, and 5s sweeper started');
+  console.log('[worker] dispatch, offer-expiry, and 10s sweeper started');
   return { dispatchWorker, expiryWorker, stop };
 }

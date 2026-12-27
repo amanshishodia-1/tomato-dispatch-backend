@@ -62,13 +62,13 @@ async function main(): Promise<void> {
 
   const bodyToSend = tamper
     ? JSON.stringify({
-        id: eventId,
-        type: eventType,
-        data: {
-          order_id: orderId,
-          amount: amount + 1,
-        },
-      })
+      id: eventId,
+      type: eventType,
+      data: {
+        order_id: orderId,
+        amount: amount + 1,
+      },
+    })
     : payload;
 
   console.log(`POST ${url}`);

@@ -281,7 +281,6 @@ export function createSupportRouter(deps: SupportRouterDeps): Router {
   const router = Router();
   const requireAuthMiddleware = createRequireAuth(jwtSecret);
   const supportLimiter = createRateLimiter({
-    redis,
     bucket: 'support',
     maxPerMinute: 60,
   });

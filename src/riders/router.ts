@@ -11,10 +11,16 @@ import type { EnqueueDispatchOptions } from '../dispatch/queue';
 import { AppError, asyncHandler } from '../errors';
 import { createRateLimiter } from '../middleware/rateLimit';
 import { serializeOrder, type OrderRow } from '../orders/router';
-import { RIDERS_GEO_KEY, riderHashKey } from './presence';
+import {
+  RIDERS_GEO_KEY,
+  riderActiveOrdersCheckedKey,
+  riderActiveOrdersKey,
+  riderHashKey,
+} from './presence';
 
 const MAX_GEO_LAT = 85.05112878;
 const LOCATION_THROTTLE_MS = 2000;
+const ACTIVE_ORDERS_CHECKED_TTL_SEC = 60;
 
 const uuidSchema = z.string().uuid();
 
@@ -53,7 +59,6 @@ export function createRidersRouter(deps: RidersRouterDeps): Router {
   const router = Router();
   const requireAuthMiddleware = createRequireAuth(jwtSecret);
   const pingLimiter = createRateLimiter({
-    redis,
     bucket: 'pings',
     maxPerMinute: 120,
   });
@@ -77,7 +82,10 @@ export function createRidersRouter(deps: RidersRouterDeps): Router {
 
       const { lat, lng } = riderLocationSchema.parse(req.body);
       const nowMs = Date.now();
+      const activeKey = riderActiveOrdersKey(riderId);
+      const checkedKey = riderActiveOrdersCheckedKey(riderId);
 
+      // Single Redis pipeline: update geo + hash and read cached active orders.
       const pipeline = redis.pipeline();
       pipeline.geoadd(RIDERS_GEO_KEY, lng, lat, riderId);
       pipeline.hset(
@@ -89,6 +97,8 @@ export function createRidersRouter(deps: RidersRouterDeps): Router {
         'lng',
         String(lng),
       );
+      pipeline.smembers(activeKey);
+      pipeline.exists(checkedKey);
       const results = await pipeline.exec();
       if (!results) {
         throw new Error('Redis pipeline failed while recording rider location');
@@ -100,17 +110,41 @@ export function createRidersRouter(deps: RidersRouterDeps): Router {
       }
 
       if (redisPub) {
-        const activeOrders = await pool.query<ActiveOrderRow>(
-          `SELECT id FROM orders
-           WHERE rider_id = $1
-             AND status IN ('READY', 'PICKED_UP')`,
-          [riderId],
-        );
+        const cachedMembers = results[2]?.[1];
+        const checkedExists = Number(results[3]?.[1] ?? 0) > 0;
+        let activeOrderIds: string[] = Array.isArray(cachedMembers)
+          ? cachedMembers.map(String)
+          : [];
+
+        // Empty set and cache not yet synced -> single PG fallback query and repopulate.
+        if (activeOrderIds.length === 0 && !checkedExists) {
+          const activeOrders = await pool.query<ActiveOrderRow>(
+            `SELECT id FROM orders
+             WHERE rider_id = $1
+               AND status IN ('READY', 'PICKED_UP')`,
+            [riderId],
+          );
+          activeOrderIds = activeOrders.rows.map((row) => row.id);
+
+          try {
+            const syncPipe = redis.pipeline();
+            if (activeOrderIds.length > 0) {
+              syncPipe.sadd(activeKey, ...activeOrderIds);
+            }
+            syncPipe.set(checkedKey, '1', 'EX', ACTIVE_ORDERS_CHECKED_TTL_SEC);
+            await syncPipe.exec();
+          } catch (err) {
+            console.error(
+              `[riders:location] failed to repopulate active_orders cache for ${riderId}:`,
+              err,
+            );
+          }
+        }
 
         const at = new Date(nowMs).toISOString();
-        for (const order of activeOrders.rows) {
+        for (const orderId of activeOrderIds) {
           const allowed = await redis.set(
-            `throttle:loc:${order.id}`,
+            `throttle:loc:${orderId}`,
             '1',
             'PX',
             LOCATION_THROTTLE_MS,
@@ -118,10 +152,10 @@ export function createRidersRouter(deps: RidersRouterDeps): Router {
           );
           if (allowed === 'OK') {
             await redisPub.publish(
-              `order:${order.id}`,
+              `order:${orderId}`,
               JSON.stringify({
                 type: 'rider.location',
-                order_id: order.id,
+                order_id: orderId,
                 rider_id: riderId,
                 lat,
                 lng,
@@ -298,6 +332,24 @@ export function createRidersRouter(deps: RidersRouterDeps): Router {
       }
 
       const serialized = serializeOrder(assignedOrder);
+
+      // Update rider active_orders cache so location pings skip Postgres.
+      try {
+        const cachePipe = redis.pipeline();
+        cachePipe.sadd(riderActiveOrdersKey(riderId), serialized.id);
+        cachePipe.set(
+          riderActiveOrdersCheckedKey(riderId),
+          '1',
+          'EX',
+          ACTIVE_ORDERS_CHECKED_TTL_SEC,
+        );
+        await cachePipe.exec();
+      } catch (err) {
+        console.error(
+          `[riders:accept] failed to cache active order ${serialized.id} for ${riderId}:`,
+          err,
+        );
+      }
 
       // Step 5: Publish assignment event only after COMMIT (and never on retries).
       // Wrapped in try/catch because Postgres is source of truth — a transient Redis

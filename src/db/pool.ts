@@ -4,6 +4,7 @@ import { config } from '../config';
 export function createPool(databaseUrl: string): Pool {
   const poolConfig: PoolConfig = {
     connectionString: databaseUrl,
+    max: 15,
   };
 
   if (databaseUrl.includes('sslmode=require')) {

@@ -7,6 +7,14 @@ export function riderHashKey(riderId: string): string {
   return `rider:${riderId}`;
 }
 
+export function riderActiveOrdersKey(riderId: string): string {
+  return `rider:${riderId}:active_orders`;
+}
+
+export function riderActiveOrdersCheckedKey(riderId: string): string {
+  return `rider:${riderId}:active_orders_checked`;
+}
+
 export interface NearbyRider {
   id: string;
   distanceKm: number;
