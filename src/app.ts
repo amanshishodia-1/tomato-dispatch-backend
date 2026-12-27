@@ -1,8 +1,10 @@
 import express, { type Express } from 'express';
 import type Redis from 'ioredis';
 import type { Pool } from 'pg';
+import swaggerUi from 'swagger-ui-express';
 import { createAuthRouter } from './auth/router';
 import type { EnqueueDispatchOptions } from './dispatch/queue';
+import { openApiSpec } from './docs/openapi';
 import { errorHandler, notFoundHandler } from './errors';
 import { createEvalRouter } from './eval/router';
 import { createOrdersRouter } from './orders/router';
@@ -48,6 +50,11 @@ export function createApp(options: CreateAppOptions = {}): Express {
   app.get('/health', (_req, res) => {
     res.status(200).json({ ok: true });
   });
+
+  app.get('/docs/openapi.json', (_req, res) => {
+    res.status(200).json(openApiSpec);
+  });
+  app.use('/docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
 
   app.use('/api/auth', createAuthRouter(options.jwtSecret));
 
