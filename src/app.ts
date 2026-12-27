@@ -6,6 +6,7 @@ import type { EnqueueDispatchOptions } from './dispatch/queue';
 import { errorHandler, notFoundHandler } from './errors';
 import { createEvalRouter } from './eval/router';
 import { createOrdersRouter } from './orders/router';
+import { createPaymentsRouter } from './payments/router';
 import { createRidersRouter } from './riders/router';
 
 export interface CreateAppOptions {
@@ -14,6 +15,7 @@ export interface CreateAppOptions {
   redis?: Redis;
   redisPub?: Redis;
   jwtSecret?: string;
+  paymentWebhookSecret?: string;
   enqueueDispatch?: (
     orderId: string,
     options?: EnqueueDispatchOptions,
@@ -23,6 +25,19 @@ export interface CreateAppOptions {
 export function createApp(options: CreateAppOptions = {}): Express {
   const app = express();
   app.disable('x-powered-by');
+
+  // Mount payment webhook BEFORE express.json() so HMAC verifies the exact raw body bytes.
+  if (options.pool && options.paymentWebhookSecret) {
+    app.use(
+      '/api/payments',
+      createPaymentsRouter({
+        pool: options.pool,
+        redisPub: options.redisPub,
+        webhookSecret: options.paymentWebhookSecret,
+      }),
+    );
+  }
+
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/health', (_req, res) => {

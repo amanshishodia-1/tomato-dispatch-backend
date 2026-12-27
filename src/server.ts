@@ -58,6 +58,7 @@ async function main(): Promise<void> {
     redis: redisMain,
     redisPub,
     jwtSecret: config.JWT_SECRET,
+    paymentWebhookSecret: config.PAYMENT_WEBHOOK_SECRET,
     enqueueDispatch,
   });
 
