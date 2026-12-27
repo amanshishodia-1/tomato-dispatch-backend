@@ -61,6 +61,8 @@ async function main(): Promise<void> {
     redisSub,
     jwtSecret: config.JWT_SECRET,
     paymentWebhookSecret: config.PAYMENT_WEBHOOK_SECRET,
+    geminiApiKey: config.GEMINI_API_KEY,
+    geminiModel: config.GEMINI_MODEL,
     enqueueDispatch,
   });
 

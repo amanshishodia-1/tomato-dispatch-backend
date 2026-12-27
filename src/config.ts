@@ -20,6 +20,10 @@ export const envSchema = z.object({
   PAYMENT_WEBHOOK_SECRET: z.string().min(1, 'PAYMENT_WEBHOOK_SECRET is required'),
   ENABLE_EVAL: booleanFromEnv,
   GEMINI_API_KEY: optionalNonEmptyString,
+  GEMINI_MODEL: z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z.string().min(1).default('gemini-3.5-flash-lite'),
+  ),
 });
 
 export type AppConfig = z.infer<typeof envSchema>;

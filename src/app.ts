@@ -8,6 +8,7 @@ import { createEvalRouter } from './eval/router';
 import { createOrdersRouter } from './orders/router';
 import { createPaymentsRouter } from './payments/router';
 import { createRidersRouter } from './riders/router';
+import { createSupportRouter } from './support/router';
 import { createTrackingRouter } from './tracking/router';
 
 export interface CreateAppOptions {
@@ -18,6 +19,8 @@ export interface CreateAppOptions {
   redisSub?: Redis;
   jwtSecret?: string;
   paymentWebhookSecret?: string;
+  geminiApiKey?: string;
+  geminiModel?: string;
   enqueueDispatch?: (
     orderId: string,
     options?: EnqueueDispatchOptions,
@@ -82,6 +85,19 @@ export function createApp(options: CreateAppOptions = {}): Express {
         redisPub: options.redisPub,
         jwtSecret: options.jwtSecret,
         enqueueDispatch: options.enqueueDispatch,
+      }),
+    );
+  }
+
+  if (options.pool && options.redis) {
+    app.use(
+      '/api',
+      createSupportRouter({
+        pool: options.pool,
+        redis: options.redis,
+        jwtSecret: options.jwtSecret,
+        geminiApiKey: options.geminiApiKey,
+        geminiModel: options.geminiModel,
       }),
     );
   }
