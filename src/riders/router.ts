@@ -9,6 +9,7 @@ import {
 } from '../auth/jwt';
 import type { EnqueueDispatchOptions } from '../dispatch/queue';
 import { AppError, asyncHandler } from '../errors';
+import { createRateLimiter } from '../middleware/rateLimit';
 import { serializeOrder, type OrderRow } from '../orders/router';
 import { RIDERS_GEO_KEY, riderHashKey } from './presence';
 
@@ -51,11 +52,17 @@ export function createRidersRouter(deps: RidersRouterDeps): Router {
   const { pool, redis, redisPub, jwtSecret, enqueueDispatch } = deps;
   const router = Router();
   const requireAuthMiddleware = createRequireAuth(jwtSecret);
+  const pingLimiter = createRateLimiter({
+    redis,
+    bucket: 'pings',
+    maxPerMinute: 120,
+  });
 
   router.post(
     '/:id/location',
     requireAuthMiddleware,
     requireRole('rider'),
+    pingLimiter,
     asyncHandler(async (req, res) => {
       const riderId = uuidSchema.parse(req.params.id);
       const actor = req.actor as AuthenticatedActor;

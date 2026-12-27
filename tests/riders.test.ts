@@ -26,6 +26,7 @@ function createFakeRedisEnv(nowMs: number = Date.now()) {
   let geoSearchResults: Array<[string, string]> = [];
 
   const redis = {
+    eval: vi.fn(async () => [1, 0]),
     hget: vi.fn(async (key: string, field: string) => hashes.get(key)?.[field] ?? null),
     geosearch: vi.fn(async () => geoSearchResults),
     set: vi.fn(

@@ -8,6 +8,7 @@ import {
   type AuthenticatedActor,
 } from '../auth/jwt';
 import { AppError, asyncHandler } from '../errors';
+import { createRateLimiter } from '../middleware/rateLimit';
 import type { SerializedOrder } from '../orders/router';
 import {
   SUPPORT_SYSTEM_INSTRUCTION,
@@ -279,10 +280,16 @@ export function createSupportRouter(deps: SupportRouterDeps): Router {
   } = deps;
   const router = Router();
   const requireAuthMiddleware = createRequireAuth(jwtSecret);
+  const supportLimiter = createRateLimiter({
+    redis,
+    bucket: 'support',
+    maxPerMinute: 60,
+  });
 
   router.post(
     '/support/ask',
     requireAuthMiddleware,
+    supportLimiter,
     asyncHandler(async (req, res) => {
       const { order_id: orderId, question } = askSupportSchema.parse(req.body);
       const actor = req.actor as AuthenticatedActor;

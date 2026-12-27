@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
 import type Redis from 'ioredis';
 import type { Pool } from 'pg';
 import { z } from 'zod';
@@ -9,6 +9,7 @@ import {
   type AuthenticatedActor,
 } from '../auth/jwt';
 import { AppError, asyncHandler } from '../errors';
+import { createRateLimiter } from '../middleware/rateLimit';
 
 export type OrderStatus =
   | 'PLACED'
@@ -223,20 +224,25 @@ async function publishOrderEvent(
 
 export interface OrdersRouterDeps {
   pool: Pool;
+  redis?: Redis;
   redisPub?: Redis;
   jwtSecret?: string;
   enqueueDispatch: (orderId: string) => Promise<void>;
 }
 
 export function createOrdersRouter(deps: OrdersRouterDeps): Router {
-  const { pool, redisPub, jwtSecret, enqueueDispatch } = deps;
+  const { pool, redis, redisPub, jwtSecret, enqueueDispatch } = deps;
   const router = Router();
   const requireAuthMiddleware = createRequireAuth(jwtSecret);
+  const createOrderLimiter: RequestHandler = redis
+    ? createRateLimiter({ redis, bucket: 'orders', maxPerMinute: 600 })
+    : (_req, _res, next) => next();
 
   router.post(
     '/',
     requireAuthMiddleware,
     requireRole('customer'),
+    createOrderLimiter,
     asyncHandler(async (req, res) => {
       const idempotencyKey = req.header('Idempotency-Key')?.trim();
       if (!idempotencyKey) {

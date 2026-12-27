@@ -64,6 +64,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
       '/api/orders',
       createOrdersRouter({
         pool: options.pool,
+        redis: options.redis,
         redisPub: options.redisPub,
         jwtSecret: options.jwtSecret,
         enqueueDispatch: (orderId) => enqueueDispatch(orderId, { attempt: 1 }),
